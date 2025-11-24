@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Realtime Text Chat — WhatsApp style</title>
+<style>
+  :root{
+    --wh-green:#075e54;
+    --accent:#25d366;
+    --sent:#dcf8c6;
+    --recv:#ffffff;
+    --bg:#e5ddd5;
+    --muted:#88959a;
+    --max-width:920px;
+  }
+  *{box-sizing:border-box;font-family: "Helvetica Neue", Arial, sans-serif}
+  body{margin:0;display:flex;justify-content:center;background:#f0f2f5;padding:20px;min-height:100vh}
+  .app{width:100%;max-width:var(--max-width);height:84vh;background:#fff;display:grid;grid-template-columns:320px 1fr;border-radius:8px;overflow:hidden;box-shadow:0 6px 20px rgba(0,0,0,.12)}
+  /* left column (contacts / profile) */
+  .sidebar{background:#fafafa;border-right:1px solid #eee;display:flex;flex-direction:column}
+  .profile{padding:18px;background:linear-gradient(180deg,#fff 0,#f7f7f7);border-bottom:1px solid #eee}
+  .profile h2{margin:0 0 8px;font-size:18px;color:var(--wh-green)}
+  .profile p{margin:0;color:var(--muted);font-size:13px}
+  .profile .form{margin-top:12px;display:flex;gap:8px;flex-direction:column}
+  .profile input{padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px}
+  .profile button{background:var(--wh-green);color:#fff;border:0;padding:9px;border-radius:6px;cursor:pointer}
+  .profile .hint{font-size:12px;color:#666;margin-top:6px}
+  .bot-toggle{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}
+  .contacts{padding:12px;overflow:auto}
+  .contact-sample{padding:10px;border-radius:8px;background:#fff;margin-bottom:8px;box-shadow:0 1px 0 rgba(0,0,0,.03);display:flex;align-items:center;gap:10px}
+  .avatar{width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,var(--accent),#34b7f1);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+  .contact-meta{flex:1}
+  .contact-meta .name{font-weight:600}
+  .contact-meta .sub{font-size:12px;color:var(--muted)}
+  /* main chat */
+  .chat{display:flex;flex-direction:column;min-width:0}
+  .chat-header{background:var(--wh-green);color:#fff;padding:14px 18px;display:flex;align-items:center;gap:12px}
+  .chat-header .title{font-weight:700}
+  .chat-area{background:
+    linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.02)),
+    url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><text x="0" y="20" font-size="10" fill="%23dcdcdc">.</text></svg>') repeat;
+    background-color:var(--bg);flex:1;padding:18px;overflow:auto;scroll-behavior:smooth}
+  .messages{display:flex;flex-direction:column;gap:10px;max-width:800px;margin:0 auto}
+  .msg{display:flex;gap:10px;align-items:flex-end;max-width:70%}
+  .msg.left{align-self:flex-start}
+  .msg.right{align-self:flex-end;flex-direction:row-reverse}
+  .bubble{padding:10px 12px;border-radius:8px;position:relative;font-size:14px;line-height:1.3;box-shadow:0 1px 0 rgba(0,0,0,.05)}
+  .bubble.sent{background:var(--sent);border-top-right-radius:4px}
+  .bubble.recv{background:var(--recv);border-top-left-radius:4px}
+  .meta{font-size:11px;color:var(--muted);margin-top:6px;text-align:right}
+  .name-tag{font-size:11px;color:#357a69;font-weight:600;margin-bottom:4px}
+  .input-area{padding:12px;border-top:1px solid #eee;display:flex;gap:8px;align-items:center;background:#fafafa}
+  .input-area input{flex:1;padding:12px;border-radius:20px;border:1px solid #ddd;font-size:15px}
+  .input-area button{background:var(--accent);color:#fff;border:0;padding:10px 14px;border-radius:20px;cursor:pointer}
+  .small{font-size:12px;color:var(--muted)}
+  .typing-dot{display:inline-block;width:6px;height:6px;background:#666;border-radius:50%;margin:0 2px;opacity:0.8;animation:blink 1s infinite}
+  @keyframes blink {0%{opacity:0.2}50%{opacity:1}100%{opacity:0.2}}
+  /* delete button (visible on hover for own messages) */
+  .delete-btn{
+    border:0;background:transparent;color:#b94444;font-weight:700;cursor:pointer;padding:6px;border-radius:6px;font-size:13px;margin-left:8px;
+    display:none;
+  }
+  .msg.right:hover .delete-btn{display:inline-block;}
+  .msg.left.bot:hover .delete-btn{display:inline-block;}
+  /* responsive */
+  @media (max-width:820px){
+    .app{grid-template-columns:1fr}
+    .sidebar{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="app" role="application" aria-label="Realtime text chat">
+  <aside class="sidebar">
+    <div class="profile" aria-hidden="false">
+      <h2>Profile</h2>
+      <p>Set a display name and mobile number. Open another tab to chat in real-time between tabs.</p>
+      <div class="form">
+        <input id="nameInput" placeholder="Your name (e.g. John Doe)" maxlength="30" />
+        <input id="mobileInput" placeholder="Mobile number (e.g. +1234567890)" maxlength="20" />
+        <button id="saveProfileBtn">Save Profile</button>
+        <div class="bot-toggle">
+          <label><input type="checkbox" id="botToggle" /> Computer replies</label>
+        </div>
+        <div class="hint">Saved locally in this browser</div>
+      </div>
+    </div>
+    <div class="contacts">
+      <div class="contact-sample">
+        <div class="avatar" aria-hidden="true">Y</div>
+        <div class="contact-meta">
+          <div class="name">You (local)</div>
+          <div class="sub small">Open another tab to simulate two users</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <section class="chat">
+    <header class="chat-header">
+      <div style="display:flex;gap:12px;align-items:center">
+        <div style="width:40px;height:40px;border-radius:50%;background:#fff;color:var(--wh-green);display:flex;align-items:center;justify-content:center;font-weight:700">C</div>
+        <div>
+          <div class="title" id="headerName">Realtime Chat</div>
+          <div class="small" id="headerMobile">— not set —</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="chat-area" id="chatArea" tabindex="0">
+      <div class="messages" id="messages"></div>
+    </div>
+
+    <div class="input-area">
+      <input id="messageInput" placeholder="Type a message" autocomplete="off" />
+      <button id="sendBtn">Send</button>
+    </div>
+  </section>
+</div>
+
+<script>
+/*
+  Enhanced in-browser realtime chat:
+  - Human-like computer replies (local rule-based assistant)
+  - Typing indicator, basic math evaluation, time/date responses, greetings, small-talk and fallbacks
+  - Works across tabs using BroadcastChannel / storage event
+*/
+
+const LS_PROFILE = 'rt_chat_profile';
+const LS_MESSAGES = 'rt_chat_messages';
+const LS_BOT = 'rt_chat_bot_enabled';
+const CHANNEL = 'rt_chat_channel';
+
+const BOT_NAME = 'Computer';
+const BOT_MOBILE = '__computer_bot__';
+
+const nameInput = document.getElementById('nameInput');
+const mobileInput = document.getElementById('mobileInput');
+const saveProfileBtn = document.getElementById('saveProfileBtn');
+const botToggle = document.getElementById('botToggle');
+const headerName = document.getElementById('headerName');
+const headerMobile = document.getElementById('headerMobile');
+const messagesEl = document.getElementById('messages');
+const messageInput = document.getElementById('messageInput');
+const sendBtn = document.getElementById('sendBtn');
+const chatArea = document.getElementById('chatArea');
+
+let profile = loadProfile();
+let messages = loadMessages();
+let botEnabled = loadBotEnabled();
+let botTypingEl = null;
+
+function loadProfile(){
+  try {
+    const p = JSON.parse(localStorage.getItem(LS_PROFILE) || 'null');
+    if (p && p.name && p.mobile) return p;
+  } catch(e){}
+  return {name: '', mobile: ''};
+}
+function saveProfile(p){
+  profile = p;
+  localStorage.setItem(LS_PROFILE, JSON.stringify(profile));
+  refreshHeader();
+}
+
+function loadMessages(){
+  try{
+    return JSON.parse(localStorage.getItem(LS_MESSAGES) || '[]');
+  }catch(e){return [];}
+}
+function saveMessages(arr){
+  messages = arr;
+  localStorage.setItem(LS_MESSAGES, JSON.stringify(messages));
+}
+
+function loadBotEnabled(){
+  try { return JSON.parse(localStorage.getItem(LS_BOT)) === true; } catch(e){}
+  return false;
+}
+function saveBotEnabled(v){
+  botEnabled = !!v;
+  localStorage.setItem(LS_BOT, JSON.stringify(botEnabled));
+  botToggle.checked = botEnabled;
+}
+
+function refreshHeader(){
+  headerName.textContent = profile.name || 'Realtime Chat';
+  headerMobile.textContent = profile.mobile || '— not set —';
+  nameInput.value = profile.name || '';
+  mobileInput.value = profile.mobile || '';
+  botToggle.checked = botEnabled;
+}
+
+function renderMessages(){
+  messagesEl.innerHTML = '';
+  for(const m of messages){
+    const el = document.createElement('div');
+    const isMine = profile.mobile && m.mobile === profile.mobile;
+    const isBot = m.mobile === BOT_MOBILE;
+    el.className = 'msg ' + (isMine ? 'right' : 'left') + (isBot ? ' bot' : '');
+    el.setAttribute('data-id', m.id);
+
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble ' + (isMine ? 'sent' : 'recv');
+
+    if(!isMine){
+      const nameTag = document.createElement('div');
+      nameTag.className = 'name-tag';
+      nameTag.textContent = m.name + (m.mobile ? ' • ' + m.mobile : '');
+      bubble.appendChild(nameTag);
+    }
+
+    const txt = document.createElement('div');
+    txt.textContent = m.text;
+    bubble.appendChild(txt);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const d = new Date(m.time);
+    meta.textContent = d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    bubble.appendChild(meta);
+
+    // allow deleting your messages and computer (bot) messages
+    if(isMine || isBot){
+      const del = document.createElement('button');
+      del.className = 'delete-btn';
+      del.title = 'Delete message';
+      del.textContent = 'Delete';
+      del.addEventListener('click', (ev)=>{
+        ev.stopPropagation();
+        if(!confirm('Delete this message?')) return;
+        deleteMessage(m.id);
+      });
+      bubble.appendChild(del);
+    }
+
+    el.appendChild(bubble);
+    messagesEl.appendChild(el);
+  }
+  scrollToBottom();
+}
+
+function scrollToBottom(){
+  // ensure DOM layout completes before scrolling, then smoothly scroll to bottom
+  requestAnimationFrame(()=>{
+    // second frame improves reliability when many nodes are added
+    requestAnimationFrame(()=>{
+      try {
+        if ('scrollTo' in chatArea) {
+          chatArea.scrollTo({ top: chatArea.scrollHeight, behavior: 'smooth' });
+        } else {
+          chatArea.scrollTop = chatArea.scrollHeight;
+        }
+      } catch(e){
+        chatArea.scrollTop = chatArea.scrollHeight;
+      }
+    });
+  });
+}
+
+// Generating message id
+function id() { return 'm_' + Math.random().toString(36).slice(2,9); }
+
+function sendMessage(text, opts = {mobile: null, name: null, skipBot: false}){
+  if(!text || !text.trim()) return;
+  const msg = {
+    id: id(),
+    name: opts.name || profile.name || 'Unknown',
+    mobile: opts.mobile || profile.mobile || ('guest_' + Math.random().toString(36).slice(2,6)),
+    text: text.trim(),
+    time: Date.now()
+  };
+  messages.push(msg);
+  saveMessages(messages);
+  broadcast({type:'new_message', message:msg});
+  renderMessages();
+
+  // schedule local computer reply only for messages sent locally and when enabled and not from bot
+  if(!opts.skipBot && botEnabled && msg.mobile !== BOT_MOBILE && isLocalSender(msg.mobile)){
+    scheduleBotReply(msg);
+  }
+}
+
+function deleteMessage(messageId){
+  const idx = messages.findIndex(m => m.id === messageId);
+  if(idx === -1) return;
+  messages.splice(idx,1);
+  saveMessages(messages);
+  // inform other tabs
+  broadcast({type:'delete_message', id: messageId});
+  renderMessages();
+}
+
+function isLocalSender(mobile){
+  return profile.mobile && mobile === profile.mobile;
+}
+
+/* Typing indicator (DOM-only, not saved to storage) */
+function showBotTyping(){
+  if(botTypingEl) return;
+  botTypingEl = document.createElement('div');
+  botTypingEl.className = 'msg left';
+  botTypingEl.id = 'bot_typing';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble recv';
+  const nameTag = document.createElement('div');
+  nameTag.className = 'name-tag';
+  nameTag.textContent = BOT_NAME + ' •';
+  bubble.appendChild(nameTag);
+  const t = document.createElement('div');
+  // three dots animated
+  t.innerHTML = '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>';
+  bubble.appendChild(t);
+  botTypingEl.appendChild(bubble);
+  messagesEl.appendChild(botTypingEl);
+  scrollToBottom();
+}
+function removeBotTyping(){
+  if(!botTypingEl) return;
+  botTypingEl.remove();
+  botTypingEl = null;
+}
+
+/* Bot scheduling and generation */
+function scheduleBotReply(origMsg){
+  // small initial delay then typing then reply
+  const think = 350 + Math.floor(Math.random() * 500);
+  setTimeout(()=>{
+    showBotTyping();
+    // typing time proportional to message length but bounded
+    const typingTime = Math.min(2200, 400 + Math.floor(origMsg.text.length * 60) + Math.floor(Math.random()*600));
+    setTimeout(()=>{
+      const replyText = generateBotReply(origMsg.text);
+      removeBotTyping();
+      // guard against duplicate bot replies for same message
+      const recentBot = messages.slice().reverse().find(m => m.mobile === BOT_MOBILE && m.time > origMsg.time);
+      if(recentBot) return;
+      sendMessage(replyText, {mobile: BOT_MOBILE, name: BOT_NAME, skipBot: true});
+    }, typingTime);
+  }, think);
+}
+
+/* Better human-like reply generator */
+function generateBotReply(text){
+  const raw = (text || '').trim();
+  const lower = raw.toLowerCase();
+
+  // simple maths: detect "what is 2+2" or "calculate 4 * (3+1)"
+  const mathMatch = lower.match(/(?:what\s+is|calculate|compute|=)?\s*([0-9\.\s\+\-\*\/\^\%\(\)]+)$/i);
+  if(mathMatch){
+    const expr = mathMatch[1].replace(/\^/g, '**');
+    if(/^[0-9\.\s\+\-\*\/\%\(\)\*]{1,80}$/.test(expr)){
+      try {
+        // safe eval using Function after validation
+        const result = Function('"use strict";return (' + expr + ')')();
+        if(result !== undefined && Number.isFinite(result)){
+          return `If I calculate that, I get ${result}. Does that help?`;
+        }
+      } catch(e){}
+    }
+  }
+
+  // direct arithmetic within sentence e.g., "2 + 2"
+  const inlineMath = raw.match(/(?:^|\s)([0-9\.\s\+\-\*\/\%\(\)]+)(?:\s|$)/);
+  if(inlineMath && inlineMath[1] && inlineMath[1].length < 30){
+    const expr = inlineMath[1].replace(/\^/g, '**').trim();
+    if(/^[0-9\.\s\+\-\*\/\%\(\)]+$/.test(expr)){
+      try {
+        const result = Function('"use strict";return (' + expr + ')')();
+        if(result !== undefined && Number.isFinite(result)){
+          return `That expression evaluates to ${result}.`;
+        }
+      } catch(e){}
+    }
+  }
+
+  // greetings
+  if(/^(hi|hello|hey|good morning|good afternoon|good evening|hiya)\b/.test(lower)){
+    const variants = [
+      `Hey there — nice to see you. How can I help today?`,
+      `Hello! What would you like to talk about?`,
+      `Hi! I’m here. Ask me anything or tell me what's on your mind.`
+    ];
+    return pick(variants);
+  }
+
+  // how are you
+  if(/\bhow are you\b|\bhow's it going\b/.test(lower)){
+    const v = [
+      "I'm doing well, thanks. How about you?",
+      "Pretty good — ready to help. How are you doing?",
+      "All good here. What's new with you?"
+    ];
+    return pick(v);
+  }
+
+  // identity
+  if(/\bwho are you\b|\bwhat are you\b/.test(lower)){
+    return `I'm a simple chat assistant built into this page. I can answer basic questions, do quick calculations, tell the time, and hold a conversation. I don't have web access, but I'll do my best with what I know.`;
+  }
+
+  // time / date
+  if(/\btime\b/.test(lower) && /\bwhat\b|\btell\b|\bcurrent\b/.test(lower) || /^\s*what time/i.test(raw)){
+    const now = new Date();
+    return `It's ${now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} where you are.`;
+  }
+  if(/\bdate\b|\btoday\b/.test(lower) && /\bwhat\b|\btell\b|\bcurrent\b/.test(lower)){
+    const now = new Date();
+    return `Today is ${now.toLocaleDateString()}.`;
+  }
+
+  // jokes
+  if(/\bjoke\b|\bmake me laugh\b/.test(lower)){
+    const jokes = [
+      "Why don't scientists trust atoms? Because they make up everything.",
+      "I told my computer I needed a break, and it said: 'No problem — I'll go to sleep.'",
+      "Why did the scarecrow win an award? Because he was outstanding in his field."
+    ];
+    return pick(jokes);
+  }
+
+  // thanks -> respond with warmth and offer help
+  if(/\bthank(s| you)\b/.test(lower)){
+    const replies = [
+      "You're welcome — happy to help. Anything else?",
+      "No problem. Is there anything more you'd like to ask?",
+      "Glad it helped. Want to know more about that?"
+    ];
+    return pick(replies);
+  }
+
+  // yes/no simple responses
+  if(/^\s*(yes|no)\s*[.!?]*$/i.test(raw)){
+    return pick(["Okay.", "Got it.", "Understood. Anything else?"]);
+  }
+
+  // small talk: ask to elaborate for short messages
+  if(raw.length < 40 && raw.endsWith('.')){
+    return pick([
+      "That's interesting. Can you tell me a little more?",
+      "I see. Could you expand on that?",
+      "Thanks for sharing. What happened next?"
+    ]);
+  }
+
+  // questions starting with who/what/why/when/how/where
+  if(/^(who|what|when|where|why|how)\b/i.test(raw) || raw.endsWith('?')){
+    // generic answer attempt
+    return `I don't have live web access, but here's my take: ${shortify(raw)} — if you want, give me more details and I can try again.`;
+  }
+
+  // fallback: echo + engage
+  const fallbacks = [
+    `You said: "${raw}". Could you tell me more about that?`,
+    `I hear you. When you say "${raw}", what do you mean exactly?`,
+    `Interesting. Can you give an example or say that in a different way?`
+  ];
+  return pick(fallbacks);
+}
+
+/* Helpers */
+
+function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+function shortify(s){
+  const t = s.trim();
+  if(t.length <= 100) return t;
+  return t.slice(0, 90) + '…';
+}
+
+/* Safe-ish numeric validation is done above before eval. Keep no network calls. */
+
+/* UI events */
+saveProfileBtn.addEventListener('click', ()=>{
+  const name = nameInput.value.trim();
+  const mobile = mobileInput.value.trim();
+  if(!name || !mobile){
+    alert('Please provide both name and mobile number.');
+    return;
+  }
+  saveProfile({name, mobile});
+  renderMessages();
+});
+
+botToggle.addEventListener('change', ()=> saveBotEnabled(botToggle.checked));
+
+sendBtn.addEventListener('click', ()=> {
+  sendMessage(messageInput.value);
+  messageInput.value = '';
+  messageInput.focus();
+});
+messageInput.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault();
+    sendBtn.click();
+  }
+});
+
+// realtime mechanisms
+let bc;
+try {
+  bc = new BroadcastChannel(CHANNEL);
+  bc.onmessage = (ev) => {
+    handleRemote(ev.data);
+  };
+} catch(e){
+  bc = null;
+}
+
+function broadcast(payload){
+  try{
+    if(bc) bc.postMessage(payload);
+    // also write to localStorage to ensure other tabs (no bc support) see it
+    localStorage.setItem(CHANNEL+'_msg', JSON.stringify({payload, ts:Date.now()}));
+  }catch(e){}
+}
+
+window.addEventListener('storage', (evt)=>{
+  if(evt.key === CHANNEL+'_msg' && evt.newValue){
+    try {
+      const data = JSON.parse(evt.newValue).payload;
+      handleRemote(data);
+    } catch(e){}
+  }
+});
+
+function handleRemote(data){
+  if(!data) return;
+  if(data.type === 'new_message'){
+    // ignore if we already have this id
+    if(messages.some(m=>m.id===data.message.id)) return;
+    messages.push(data.message);
+    saveMessages(messages);
+    renderMessages();
+    // avoid scheduling bot replies for remote messages to prevent duplicate bots across tabs
+  } else if(data.type === 'delete_message'){
+    // remote delete: remove message if exists
+    const idx = messages.findIndex(m => m.id === data.id);
+    if(idx !== -1){
+      messages.splice(idx,1);
+      saveMessages(messages);
+      renderMessages();
+    }
+  }
+}
+
+// initial render
+refreshHeader();
+renderMessages();
+
+// helpful UI tips
+if(!profile.name || !profile.mobile){
+  nameInput.focus();
+} else {
+  messageInput.focus();
+}
+
+// allow clicking message area to focus input
+chatArea.addEventListener('click', ()=> messageInput.focus());
+</script>
+</body>
+</html>
